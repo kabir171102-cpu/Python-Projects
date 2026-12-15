@@ -24,7 +24,7 @@ PASSAGES = {
         "The most reliable progress comes from deliberate practice and honest reflection.",
     ],
 }
-DURATIONS = (15, 30, 60, 120)
+DURATIONS = (15, 30, 60, 120, 180, 240, 300) # seconds
 BACKGROUND = "#f3f6fb"
 FOREGROUND = "#172033"
 ACCENT = "#3157d5"
