@@ -90,6 +90,7 @@ class TypingMasterApp:
         ):
             widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
         self.typing_area.bind("<KeyPress>", self._on_typing_key, add="+")
+        self._bind_typing_input_protection()
 
     @staticmethod
     def _format_time(remaining_seconds: float) -> str:
@@ -418,6 +419,32 @@ class TypingMasterApp:
         is_enter = event.keysym in ("Return", "KP_Enter")
         if is_enter or (character and character.isprintable()):
             self._start_session()
+
+    def _bind_typing_input_protection(self) -> None:
+        blocked_sequences = (
+            "<Control-v>",
+            "<Control-V>",
+            "<Control-Shift-v>",
+            "<Control-Shift-V>",
+            "<Shift-Insert>",
+            "<<Paste>>",
+            "<<PasteSelection>>",
+            "<<Drop>>",
+            "<Button-2>",
+            "<ButtonRelease-2>",
+            "<Button-3>",
+            "<ButtonRelease-3>",
+        )
+        for sequence in blocked_sequences:
+            self.typing_area.bind(
+                sequence,
+                self._block_paste_or_drop,
+                add="+",
+            )
+
+    @staticmethod
+    def _block_paste_or_drop(_event: tk.Event) -> str:
+        return "break"
 
     def _start_session(self) -> None:
         if self._closed or self.session.state is not SessionState.IDLE:

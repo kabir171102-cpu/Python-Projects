@@ -78,6 +78,78 @@ class TypingMasterAppTests(unittest.TestCase):
         self.root.mainloop()
         self.root.update()
 
+    def _set_clipboard_text(self, text: str) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.root.update()
+
+    def test_keyboard_paste_shortcuts_and_virtual_events_are_blocked(self) -> None:
+        self.app.typing_area.focus_force()
+        self.root.update()
+        self._set_clipboard_text("clipboard text")
+
+        for sequence in (
+            "<Control-v>",
+            "<Control-V>",
+            "<Control-Shift-v>",
+            "<Shift-Insert>",
+            "<<Paste>>",
+            "<<PasteSelection>>",
+        ):
+            with self.subTest(sequence=sequence):
+                self.app.typing_area.event_generate(sequence)
+                self.root.update()
+                self.assertEqual(
+                    self.app.typing_area.get("1.0", "end-1c"),
+                    "",
+                )
+                self.assertIs(self.app.session.state, SessionState.IDLE)
+                self.assertIsNone(self.app._countdown_after_id)
+
+    def test_pointer_paste_and_drop_events_are_blocked(self) -> None:
+        self.app.typing_area.focus_force()
+        self.root.update()
+        self._set_clipboard_text("clipboard text")
+
+        for sequence in (
+            "<Button-2>",
+            "<ButtonRelease-2>",
+            "<Button-3>",
+            "<ButtonRelease-3>",
+            "<<Drop>>",
+        ):
+            with self.subTest(sequence=sequence):
+                self.app.typing_area.event_generate(sequence, x=10, y=10)
+                self.root.update()
+                self.assertEqual(
+                    self.app.typing_area.get("1.0", "end-1c"),
+                    "",
+                )
+                self.assertIs(self.app.session.state, SessionState.IDLE)
+
+    def test_input_is_disabled_after_completion_and_reenabled_by_restart(self) -> None:
+        clock = self._select_short_session()
+        self._type_key("A")
+        self.assertEqual(self.app.typing_area.cget("state"), "normal")
+        self._expire_short_session(clock)
+
+        self.assertEqual(self.app.typing_area.cget("state"), "disabled")
+        completed_text = self.app.typing_area.get("1.0", "end-1c")
+        self._type_key("B")
+        self.app.typing_area.event_generate("<<Paste>>")
+        self.root.update()
+        self.assertEqual(
+            self.app.typing_area.get("1.0", "end-1c"),
+            completed_text,
+        )
+
+        self.app.restart_button.invoke()
+        self.root.update()
+        self.assertEqual(self.app.typing_area.cget("state"), "normal")
+        self._type_key("B")
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "B")
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+
     def test_focus_click_and_backspace_do_not_start_the_session(self) -> None:
         self.app.typing_area.focus_force()
         self.root.update()
