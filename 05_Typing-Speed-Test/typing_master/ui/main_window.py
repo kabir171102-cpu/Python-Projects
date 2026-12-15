@@ -12,6 +12,7 @@ from .styles import (
     COLOR_TEXT,
     CONTROL_GAP,
     FIELD_GAP,
+    FONT_BODY,
     FONT_TYPING,
     METRIC_PADDING,
     SECTION_GAP,
@@ -19,6 +20,7 @@ from .styles import (
     WINDOW_PADDING,
     configure_styles,
 )
+from typing_master.passages import PRACTICE_PASSAGE
 
 
 class TypingMasterApp:
@@ -134,13 +136,24 @@ class TypingMasterApp:
             text="Practice passage",
             style="Section.TLabel",
         ).pack(anchor="w", pady=(0, FIELD_GAP))
-        ttk.Label(
+        self.passage_text = PRACTICE_PASSAGE
+        self.passage_display = tk.Text(
             card,
-            text="Your selected practice passage will appear here.",
-            style="Passage.TLabel",
-            anchor="w",
-            justify="left",
-        ).pack(fill="x", pady=(0, SECTION_GAP))
+            height=4,
+            wrap="word",
+            font=FONT_BODY,
+            padx=CONTROL_GAP,
+            pady=FIELD_GAP,
+            background=COLOR_SURFACE_MUTED,
+            foreground=COLOR_TEXT,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            takefocus=False,
+        )
+        self.passage_display.insert("1.0", self.passage_text)
+        self.passage_display.configure(state="disabled")
+        self.passage_display.pack(fill="x", pady=(0, SECTION_GAP))
 
         ttk.Label(
             card,
@@ -151,6 +164,7 @@ class TypingMasterApp:
             card,
             height=5,
             wrap="word",
+            undo=True,
             font=FONT_TYPING,
             padx=CONTROL_GAP,
             pady=FIELD_GAP,
@@ -163,11 +177,6 @@ class TypingMasterApp:
             highlightbackground=COLOR_BORDER,
             highlightcolor=COLOR_BORDER,
         )
-        self.typing_area.insert(
-            "1.0",
-            "The typing area will be available when a test starts.",
-        )
-        self.typing_area.configure(state="disabled")
         self.typing_area.pack(fill="both", expand=True)
 
     def _build_statistics(self, parent: ttk.Frame) -> None:
@@ -196,17 +205,25 @@ class TypingMasterApp:
     def _build_actions(self, parent: ttk.Frame) -> None:
         actions = ttk.Frame(parent, style="App.TFrame")
         actions.pack(fill="x", pady=(0, SECTION_GAP))
-        ttk.Button(
+        self.start_button = ttk.Button(
             actions,
             text="Start Test",
             style="Primary.TButton",
-        ).pack(side="right")
-        ttk.Button(
+            state="disabled",
+        )
+        self.start_button.pack(side="right")
+        self.restart_button = ttk.Button(
             actions,
             text="Restart",
             style="Secondary.TButton",
-            state="disabled",
-        ).pack(side="right", padx=(0, BUTTON_GAP))
+            command=self.restart_input,
+        )
+        self.restart_button.pack(side="right", padx=(0, BUTTON_GAP))
+
+    def restart_input(self) -> None:
+        """Clear only typed text and return focus to the input area."""
+        self.typing_area.delete("1.0", "end")
+        self.typing_area.focus_set()
 
     @staticmethod
     def _build_footer(parent: ttk.Frame) -> None:
