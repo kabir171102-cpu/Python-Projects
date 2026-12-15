@@ -14,23 +14,24 @@ COLOR_ACCENT_ACTIVE = "#2546b8"
 COLOR_BORDER = "#dce3ef"
 COLOR_DISABLED = "#929db0"
 
-FONT_TITLE = ("Segoe UI", 26, "bold")
+FONT_TITLE = ("Segoe UI", 19, "bold")
 FONT_SUBTITLE = ("Segoe UI", 11)
 FONT_SECTION = ("Segoe UI", 12, "bold")
 FONT_BODY = ("Segoe UI", 10)
+FONT_PASSAGE = ("Segoe UI", 12)
 FONT_SMALL = ("Segoe UI", 9)
-FONT_METRIC = ("Segoe UI", 20, "bold")
-FONT_TYPING = ("Consolas", 12)
+FONT_METRIC = ("Segoe UI", 17, "bold")
+FONT_TYPING = ("Consolas", 13)
 
-WINDOW_PADDING = (30, 24)
-CARD_PADDING = 18
-SECTION_GAP = 16
-CONTROL_GAP = 12
-FIELD_GAP = 8
+WINDOW_PADDING = (20, 12)
+CARD_PADDING = 14
+SECTION_GAP = 12
+CONTROL_GAP = 10
+FIELD_GAP = 7
 SMALL_GAP = 4
 BUTTON_GAP = 10
-METRIC_PADDING = (14, 12)
-BUTTON_PADDING = (18, 10)
+METRIC_PADDING = (10, 7)
+BUTTON_PADDING = (12, 7)
 
 
 def configure_styles(root: tk.Tk) -> None:
@@ -53,6 +54,24 @@ def configure_styles(root: tk.Tk) -> None:
         background=COLOR_BACKGROUND,
         foreground=COLOR_MUTED,
         font=FONT_SUBTITLE,
+    )
+    style.configure(
+        "Status.TLabel",
+        background=COLOR_BACKGROUND,
+        foreground=COLOR_MUTED,
+        font=("Segoe UI", 10, "bold"),
+    )
+    style.configure(
+        "ToolbarMeta.TLabel",
+        background=COLOR_BACKGROUND,
+        foreground=COLOR_MUTED,
+        font=FONT_SMALL,
+    )
+    style.configure(
+        "ToolbarTimer.TLabel",
+        background=COLOR_BACKGROUND,
+        foreground=COLOR_ACCENT,
+        font=FONT_METRIC,
     )
     style.configure(
         "Section.TLabel",

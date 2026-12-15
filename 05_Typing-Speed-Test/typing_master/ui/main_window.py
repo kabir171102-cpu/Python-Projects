@@ -1,18 +1,29 @@
-"""Static main window for Typing Speed Tester."""
+"""Tkinter main window for the Typing Speed Tester."""
 
+import math
+import random
 import tkinter as tk
 from tkinter import ttk
 
+from typing_master.engine import (
+    MetricsResult,
+    SessionState,
+    TypingSession,
+    calculate_metrics,
+)
+from typing_master.passage_library import PASSAGES
+
 from .styles import (
-    CARD_PADDING,
     BUTTON_GAP,
+    COLOR_BACKGROUND,
     COLOR_BORDER,
     COLOR_MUTED,
-    COLOR_SURFACE_MUTED,
+    COLOR_SURFACE,
     COLOR_TEXT,
     CONTROL_GAP,
     FIELD_GAP,
     FONT_BODY,
+    FONT_PASSAGE,
     FONT_TYPING,
     METRIC_PADDING,
     SECTION_GAP,
@@ -20,131 +31,251 @@ from .styles import (
     WINDOW_PADDING,
     configure_styles,
 )
-from typing_master.passages import PRACTICE_PASSAGE
 
 
 class TypingMasterApp:
-    """Build the initial, non-functional Typing Speed Tester screen."""
+    """Build the Typing Speed Tester interface and manage its test session."""
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Typing Speed Tester")
-        self.root.geometry("1024x800")
-        self.root.minsize(820, 700)
+        self.root.geometry("1200x680")
+        self.root.minsize(820, 560)
         self.root.resizable(True, True)
 
         configure_styles(self.root)
-        self.duration = tk.StringVar(master=self.root, value="60")
-        self.difficulty = tk.StringVar(master=self.root, value="Intermediate")
-        self._build_window()
-
-    def _build_window(self) -> None:
-        content = ttk.Frame(
-            self.root,
-            style="App.TFrame",
-            padding=WINDOW_PADDING,
+        self.passages = PASSAGES
+        self.current_passage_index = 0
+        self.passage_title_display = tk.StringVar(
+            master=self.root,
+            value=self.passages[0].title,
         )
-        content.pack(fill="both", expand=True)
+        self.passage_position_display = tk.StringVar(
+            master=self.root,
+            value=self._format_passage_position(0),
+        )
+        self.duration = tk.StringVar(master=self.root, value="60")
+        self.state_display = tk.StringVar(master=self.root, value="Ready")
+        self.time_display = tk.StringVar(
+            master=self.root,
+            value=self._format_time(int(self.duration.get())),
+        )
+        self.session = TypingSession(int(self.duration.get()))
+        self.final_metrics: MetricsResult | None = None
+        self.result_values = {
+            "net_wpm": tk.StringVar(master=self.root, value="--"),
+            "raw_wpm": tk.StringVar(master=self.root, value="--"),
+            "accuracy": tk.StringVar(master=self.root, value="--"),
+            "total_errors": tk.StringVar(master=self.root, value="--"),
+            "correct_characters": tk.StringVar(master=self.root, value="--"),
+            "total_typed_characters": tk.StringVar(
+                master=self.root,
+                value="--",
+            ),
+        }
+        self.error_breakdown_display = tk.StringVar(
+            master=self.root,
+            value="",
+        )
+        self._countdown_after_id: str | None = None
+        self._closed = False
 
-        self._build_header(content)
-        self._build_configuration(content)
-        self._build_typing_area(content)
-        self._build_statistics(content)
-        self._build_actions(content)
-        self._build_footer(content)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._build_window()
+        self.root.bind("<MouseWheel>", self._on_mousewheel, add="+")
+        for widget in (
+            self.passage_display,
+            self.typing_area,
+            self.duration_box,
+        ):
+            widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
+        self.typing_area.bind("<KeyPress>", self._on_typing_key, add="+")
 
     @staticmethod
-    def _build_header(parent: ttk.Frame) -> None:
-        header = ttk.Frame(parent, style="App.TFrame")
-        header.pack(fill="x", pady=(0, SECTION_GAP))
+    def _format_time(remaining_seconds: float) -> str:
+        displayed_seconds = math.ceil(max(0.0, remaining_seconds))
+        minutes, seconds = divmod(displayed_seconds, 60)
+        return f"{minutes:02d}:{seconds:02d}"
+
+    def _format_passage_position(self, index: int) -> str:
+        return f"{index + 1:02d} / {len(self.passages):02d}"
+
+    def _build_window(self) -> None:
+        self._build_toolbar()
+        ttk.Separator(self.root, orient="horizontal").pack(fill="x")
+
+        self.main_content = ttk.Frame(
+            self.root,
+            style="App.TFrame",
+            padding=(WINDOW_PADDING[0], 10, WINDOW_PADDING[0], 12),
+        )
+        self.main_content.pack(fill="both", expand=True)
+        self._build_scrollable_content(self.main_content)
+
+    def _build_toolbar(self) -> None:
+        self.toolbar = ttk.Frame(
+            self.root,
+            style="App.TFrame",
+            padding=(WINDOW_PADDING[0], 9),
+        )
+        self.toolbar.pack(fill="x")
+
         ttk.Label(
-            header,
+            self.toolbar,
             text="Typing Speed Tester",
             style="Title.TLabel",
-        ).pack(anchor="w")
+        ).pack(side="left", anchor="center")
+
+        self.restart_button = ttk.Button(
+            self.toolbar,
+            text="Restart",
+            style="Secondary.TButton",
+            command=self.restart_test,
+        )
+        self.restart_button.pack(side="right")
+
+        status = ttk.Frame(self.toolbar, style="App.TFrame")
+        status.pack(side="right", padx=(0, CONTROL_GAP))
+        ttk.Label(status, text="STATUS", style="ToolbarMeta.TLabel").pack(
+            anchor="e"
+        )
+        self.status_label = ttk.Label(
+            status,
+            textvariable=self.state_display,
+            style="Status.TLabel",
+        )
+        self.status_label.pack(anchor="e", pady=(SMALL_GAP, 0))
+
+        timer = ttk.Frame(self.toolbar, style="App.TFrame")
+        timer.pack(side="right", padx=(0, CONTROL_GAP))
+        ttk.Label(timer, text="TIME LEFT", style="ToolbarMeta.TLabel").pack(
+            anchor="e"
+        )
         ttk.Label(
-            header,
-            text="A focused space to practice accuracy, rhythm, and speed.",
-            style="Subtitle.TLabel",
-        ).pack(anchor="w", pady=(SMALL_GAP, 0))
+            timer,
+            textvariable=self.time_display,
+            style="ToolbarTimer.TLabel",
+        ).pack(anchor="e", pady=(SMALL_GAP, 0))
 
-    def _build_configuration(self, parent: ttk.Frame) -> None:
-        card = ttk.Frame(
-            parent,
-            style="Card.TFrame",
-            padding=CARD_PADDING,
+        duration = ttk.Frame(self.toolbar, style="App.TFrame")
+        duration.pack(side="right", padx=(0, CONTROL_GAP))
+        ttk.Label(duration, text="Duration", style="Body.TLabel").pack(
+            side="left",
+            padx=(0, SMALL_GAP),
         )
-        card.pack(fill="x", pady=(0, SECTION_GAP))
-        card.columnconfigure(0, weight=1)
-        card.columnconfigure(1, weight=1)
-
-        ttk.Label(
-            card,
-            text="Test configuration",
-            style="Section.TLabel",
-        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, CONTROL_GAP))
-
-        ttk.Label(card, text="Duration", style="Body.TLabel").grid(
-            row=1, column=0, sticky="w", padx=(0, CONTROL_GAP)
-        )
-        ttk.Label(card, text="Difficulty", style="Body.TLabel").grid(
-            row=1, column=1, sticky="w"
-        )
-
-        ttk.Combobox(
-            card,
+        self.duration_box = ttk.Combobox(
+            duration,
             textvariable=self.duration,
             values=("15", "30", "60", "120"),
             state="readonly",
-            width=14,
-        ).grid(
-            row=2,
-            column=0,
-            sticky="ew",
-            padx=(0, CONTROL_GAP),
-            pady=(SMALL_GAP, CONTROL_GAP),
+            width=5,
         )
-        ttk.Combobox(
-            card,
-            textvariable=self.difficulty,
-            values=("Beginner", "Intermediate", "Advanced"),
-            state="readonly",
-            width=20,
-        ).grid(
-            row=2,
-            column=1,
-            sticky="ew",
-            pady=(SMALL_GAP, CONTROL_GAP),
+        self.duration_box.pack(side="left")
+        self.duration_box.bind(
+            "<<ComboboxSelected>>",
+            self._on_duration_selected,
         )
 
-        ttk.Label(
-            card,
-            text="Passage selection will be available in a later stage.",
-            style="Hint.TLabel",
-        ).grid(row=3, column=0, columnspan=2, sticky="w")
+    def _build_scrollable_content(self, parent: ttk.Frame) -> None:
+        viewport = ttk.Frame(parent, style="App.TFrame")
+        viewport.pack(fill="both", expand=True)
 
-    def _build_typing_area(self, parent: ttk.Frame) -> None:
-        card = ttk.Frame(
+        self.content_canvas = tk.Canvas(
+            viewport,
+            background=COLOR_BACKGROUND,
+            borderwidth=0,
+            highlightthickness=0,
+        )
+        self.vertical_scrollbar = ttk.Scrollbar(
+            viewport,
+            orient="vertical",
+            command=self.content_canvas.yview,
+        )
+        self.content_canvas.configure(
+            yscrollcommand=self.vertical_scrollbar.set,
+        )
+        self.vertical_scrollbar.pack(side="right", fill="y")
+        self.content_canvas.pack(side="left", fill="both", expand=True)
+
+        self.scroll_content = ttk.Frame(
+            self.content_canvas,
+            style="App.TFrame",
+        )
+        self._scroll_window_id = self.content_canvas.create_window(
+            (0, 0),
+            window=self.scroll_content,
+            anchor="nw",
+        )
+        self.scroll_content.bind(
+            "<Configure>",
+            self._update_scroll_region,
+        )
+        self.content_canvas.bind(
+            "<Configure>",
+            self._resize_scroll_content,
+        )
+
+        self._build_practice_area(self.scroll_content)
+        self._build_results(self.scroll_content)
+
+    def _build_practice_area(self, parent: ttk.Frame) -> None:
+        passage_section = ttk.Frame(
             parent,
             style="Card.TFrame",
-            padding=CARD_PADDING,
+            padding=(CONTROL_GAP, FIELD_GAP),
         )
-        card.pack(fill="both", expand=True, pady=(0, SECTION_GAP))
-
+        passage_section.pack(fill="x", pady=(0, SECTION_GAP))
+        passage_header = ttk.Frame(passage_section, style="Card.TFrame")
+        passage_header.pack(fill="x", pady=(0, SMALL_GAP))
         ttk.Label(
-            card,
-            text="Practice passage",
+            passage_header,
+            textvariable=self.passage_title_display,
             style="Section.TLabel",
-        ).pack(anchor="w", pady=(0, FIELD_GAP))
-        self.passage_text = PRACTICE_PASSAGE
+        ).pack(side="left")
+        ttk.Label(
+            passage_header,
+            textvariable=self.passage_position_display,
+            style="MetricName.TLabel",
+        ).pack(side="left", padx=(SMALL_GAP, 0))
+
+        self.random_passage_button = ttk.Button(
+            passage_header,
+            text="Random",
+            style="Secondary.TButton",
+            command=self._select_random_passage,
+        )
+        self.random_passage_button.pack(side="right")
+        self.next_passage_button = ttk.Button(
+            passage_header,
+            text="Next",
+            style="Secondary.TButton",
+            command=self._select_next_passage,
+        )
+        self.next_passage_button.pack(side="right", padx=(0, SMALL_GAP))
+        self.previous_passage_button = ttk.Button(
+            passage_header,
+            text="Previous",
+            style="Secondary.TButton",
+            command=self._select_previous_passage,
+        )
+        self.previous_passage_button.pack(side="right", padx=(0, SMALL_GAP))
+        self.passage_navigation_buttons = (
+            self.previous_passage_button,
+            self.next_passage_button,
+            self.random_passage_button,
+        )
+
+        self.passage_text = self.passages[self.current_passage_index].text
         self.passage_display = tk.Text(
-            card,
-            height=4,
+            passage_section,
+            height=5,
             wrap="word",
-            font=FONT_BODY,
-            padx=CONTROL_GAP,
-            pady=FIELD_GAP,
-            background=COLOR_SURFACE_MUTED,
+            font=FONT_PASSAGE,
+            spacing1=3,
+            spacing3=3,
+            padx=4,
+            pady=4,
+            background=COLOR_SURFACE,
             foreground=COLOR_TEXT,
             relief="flat",
             borderwidth=0,
@@ -153,23 +284,30 @@ class TypingMasterApp:
         )
         self.passage_display.insert("1.0", self.passage_text)
         self.passage_display.configure(state="disabled")
-        self.passage_display.pack(fill="x", pady=(0, SECTION_GAP))
+        self.passage_display.pack(fill="x")
 
+        typing_section = ttk.Frame(
+            parent,
+            style="Card.TFrame",
+            padding=(CONTROL_GAP, FIELD_GAP),
+        )
+        typing_section.pack(fill="both", expand=True)
         ttk.Label(
-            card,
+            typing_section,
             text="Your typing",
             style="Section.TLabel",
-        ).pack(anchor="w", pady=(0, FIELD_GAP))
+        ).pack(anchor="w", pady=(0, SMALL_GAP))
+
         self.typing_area = tk.Text(
-            card,
-            height=5,
+            typing_section,
+            height=16,
             wrap="word",
             undo=True,
             font=FONT_TYPING,
-            padx=CONTROL_GAP,
-            pady=FIELD_GAP,
-            background=COLOR_SURFACE_MUTED,
-            foreground=COLOR_MUTED,
+            padx=10,
+            pady=8,
+            background=COLOR_SURFACE,
+            foreground=COLOR_TEXT,
             insertbackground=COLOR_TEXT,
             relief="solid",
             borderwidth=1,
@@ -179,58 +317,261 @@ class TypingMasterApp:
         )
         self.typing_area.pack(fill="both", expand=True)
 
-    def _build_statistics(self, parent: ttk.Frame) -> None:
-        statistics = ttk.Frame(parent, style="App.TFrame")
-        statistics.pack(fill="x", pady=(0, SECTION_GAP))
-
-        for index, label in enumerate(("TIME LEFT", "WPM", "ACCURACY", "ERRORS")):
-            card = ttk.Frame(
-                statistics,
-                style="Card.TFrame",
-                padding=METRIC_PADDING,
-            )
-            card.pack(
-                side="left",
-                fill="both",
-                expand=True,
-                padx=(0 if index == 0 else 8, 0),
-            )
-            ttk.Label(card, text="--", style="MetricValue.TLabel").pack(
-                anchor="w"
-            )
-            ttk.Label(card, text=label, style="MetricName.TLabel").pack(
-                anchor="w", pady=(SMALL_GAP, 0)
-            )
-
-    def _build_actions(self, parent: ttk.Frame) -> None:
-        actions = ttk.Frame(parent, style="App.TFrame")
-        actions.pack(fill="x", pady=(0, SECTION_GAP))
-        self.start_button = ttk.Button(
-            actions,
-            text="Start Test",
-            style="Primary.TButton",
-            state="disabled",
+    def _build_results(self, parent: ttk.Frame) -> None:
+        self.results_card = ttk.Frame(
+            parent,
+            style="Card.TFrame",
+            padding=(CONTROL_GAP, FIELD_GAP),
         )
-        self.start_button.pack(side="right")
-        self.restart_button = ttk.Button(
-            actions,
-            text="Restart",
-            style="Secondary.TButton",
-            command=self.restart_input,
-        )
-        self.restart_button.pack(side="right", padx=(0, BUTTON_GAP))
+        ttk.Label(
+            self.results_card,
+            text="Final results",
+            style="Section.TLabel",
+        ).pack(anchor="w", pady=(0, FIELD_GAP))
 
-    def restart_input(self) -> None:
-        """Clear only typed text and return focus to the input area."""
+        values = ttk.Frame(self.results_card, style="Card.TFrame")
+        values.pack(fill="x")
+        for column in range(3):
+            values.columnconfigure(column, weight=1)
+
+        metrics = (
+            ("net_wpm", "Net WPM"),
+            ("raw_wpm", "Raw WPM"),
+            ("accuracy", "Accuracy"),
+            ("total_errors", "Total errors"),
+            ("correct_characters", "Correct characters"),
+            ("total_typed_characters", "Total typed characters"),
+        )
+        for index, (key, label) in enumerate(metrics):
+            metric = ttk.Frame(values, style="Card.TFrame")
+            metric.grid(
+                row=index // 3,
+                column=index % 3,
+                sticky="nsew",
+                padx=(0 if index % 3 == 0 else CONTROL_GAP, 0),
+                pady=(0, FIELD_GAP),
+            )
+            ttk.Label(
+                metric,
+                textvariable=self.result_values[key],
+                style="MetricValue.TLabel",
+            ).pack(anchor="w")
+            ttk.Label(
+                metric,
+                text=label,
+                style="MetricName.TLabel",
+            ).pack(anchor="w", pady=(SMALL_GAP, 0))
+
+        ttk.Label(
+            self.results_card,
+            textvariable=self.error_breakdown_display,
+            style="Hint.TLabel",
+        ).pack(anchor="w", pady=(SMALL_GAP, 0))
+        self.results_card.pack(fill="x", pady=(0, SECTION_GAP))
+        self.results_card.pack_forget()
+
+    def _update_scroll_region(self, _event: tk.Event | None = None) -> None:
+        if self._closed:
+            return
+
+        viewport_height = self.content_canvas.winfo_height()
+        content_height = max(
+            self.scroll_content.winfo_reqheight(),
+            viewport_height,
+        )
+        self.content_canvas.itemconfigure(
+            self._scroll_window_id,
+            height=content_height,
+        )
+        bounds = self.content_canvas.bbox("all")
+        self.content_canvas.configure(
+            scrollregion=bounds if bounds is not None else (0, 0, 0, 0),
+        )
+
+    def _resize_scroll_content(self, event: tk.Event) -> None:
+        self.content_canvas.itemconfigure(
+            self._scroll_window_id,
+            width=event.width,
+        )
+
+    def _on_mousewheel(self, event: tk.Event) -> str:
+        if self._closed or event.delta == 0:
+            return "break"
+
+        scroll_units = -int(event.delta / 120)
+        if scroll_units == 0:
+            scroll_units = -1 if event.delta > 0 else 1
+        self.content_canvas.yview_scroll(scroll_units, "units")
+        return "break"
+
+    def _on_duration_selected(self, _event: tk.Event) -> None:
+        if self.session.state is SessionState.IDLE:
+            duration_seconds = int(self.duration.get())
+            self.session = TypingSession(duration_seconds)
+            self.time_display.set(self._format_time(duration_seconds))
+
+    def _on_typing_key(self, event: tk.Event) -> None:
+        if self._closed or self.session.state is not SessionState.IDLE:
+            return
+
+        character = getattr(event, "char", "")
+        is_enter = event.keysym in ("Return", "KP_Enter")
+        if is_enter or (character and character.isprintable()):
+            self._start_session()
+
+    def _start_session(self) -> None:
+        if self._closed or self.session.state is not SessionState.IDLE:
+            return
+
+        self.session.start()
+        self.state_display.set("Running")
+        self.duration_box.configure(state="disabled")
+        self._set_passage_navigation_enabled(False)
+        self.time_display.set(
+            self._format_time(self.session.remaining_seconds)
+        )
+        self._schedule_countdown()
+
+    def _schedule_countdown(self) -> None:
+        if self._closed or self._countdown_after_id is not None:
+            return
+        self._countdown_after_id = self.root.after(
+            1000,
+            self._update_countdown,
+        )
+
+    def _update_countdown(self) -> None:
+        self._countdown_after_id = None
+        if self._closed:
+            return
+
+        remaining_seconds = self.session.remaining_seconds
+        self.time_display.set(self._format_time(remaining_seconds))
+        if remaining_seconds <= 0:
+            self._complete_test()
+        else:
+            self._schedule_countdown()
+
+    def _complete_test(self) -> None:
+        if (
+            self._closed
+            or self.session.state is not SessionState.COMPLETED
+            or self.final_metrics is not None
+        ):
+            return
+
+        self._cancel_countdown()
+        self.state_display.set("Completed")
+        self.time_display.set("00:00")
+        self.duration_box.configure(state="readonly")
+        self._set_passage_navigation_enabled(True)
+        self.typing_area.configure(state="disabled")
+
+        typed_text = self.typing_area.get("1.0", "end-1c")
+        self.final_metrics = calculate_metrics(
+            self.passage_text,
+            typed_text,
+            self.session.elapsed_seconds,
+        )
+        self._display_final_metrics(self.final_metrics)
+        self.results_card.pack(
+            fill="x",
+            pady=(0, SECTION_GAP),
+        )
+        self.scroll_content.update_idletasks()
+        self._update_scroll_region()
+        self.content_canvas.yview_moveto(1.0)
+
+    def _display_final_metrics(self, metrics: MetricsResult) -> None:
+        self.result_values["net_wpm"].set(f"{metrics.net_wpm:.1f}")
+        self.result_values["raw_wpm"].set(f"{metrics.raw_wpm:.1f}")
+        self.result_values["accuracy"].set(f"{metrics.accuracy:.1f}%")
+        self.result_values["total_errors"].set(str(metrics.total_errors))
+        self.result_values["correct_characters"].set(
+            str(metrics.correct_characters)
+        )
+        self.result_values["total_typed_characters"].set(
+            str(metrics.total_typed_characters)
+        )
+        self.error_breakdown_display.set(
+            "Substitutions: {}  |  Insertions: {}  |  Deletions: {}".format(
+                metrics.substitutions,
+                metrics.insertions,
+                metrics.deletions,
+            )
+        )
+
+    def _select_previous_passage(self) -> None:
+        if self.session.state is SessionState.RUNNING:
+            return
+        index = (self.current_passage_index - 1) % len(self.passages)
+        self._select_passage(index)
+
+    def _select_next_passage(self) -> None:
+        if self.session.state is SessionState.RUNNING:
+            return
+        index = (self.current_passage_index + 1) % len(self.passages)
+        self._select_passage(index)
+
+    def _select_random_passage(self) -> None:
+        if self.session.state is SessionState.RUNNING:
+            return
+        candidates = [
+            index
+            for index in range(len(self.passages))
+            if index != self.current_passage_index
+        ]
+        if candidates:
+            self._select_passage(random.choice(candidates))
+
+    def _select_passage(self, index: int) -> None:
+        if self._closed or self.session.state is SessionState.RUNNING:
+            return
+
+        self.current_passage_index = index % len(self.passages)
+        passage = self.passages[self.current_passage_index]
+        self.passage_text = passage.text
+        self.passage_title_display.set(passage.title)
+        self.passage_position_display.set(
+            self._format_passage_position(self.current_passage_index)
+        )
+        self.passage_display.configure(state="normal")
+        self.passage_display.delete("1.0", "end")
+        self.passage_display.insert("1.0", self.passage_text)
+        self.passage_display.configure(state="disabled")
+        self.restart_test()
+
+    def _set_passage_navigation_enabled(self, enabled: bool) -> None:
+        state = "normal" if enabled else "disabled"
+        for button in self.passage_navigation_buttons:
+            button.configure(state=state)
+
+    def restart_test(self) -> None:
+        self._cancel_countdown()
+        duration_seconds = int(self.duration.get())
+        self.session = TypingSession(duration_seconds)
+        self.final_metrics = None
+        self.state_display.set("Ready")
+        self.time_display.set(self._format_time(duration_seconds))
+        self.duration_box.configure(state="readonly")
+        self._set_passage_navigation_enabled(True)
+        self.typing_area.configure(state="normal")
         self.typing_area.delete("1.0", "end")
+        for value in self.result_values.values():
+            value.set("--")
+        self.error_breakdown_display.set("")
+        self.results_card.pack_forget()
+        self.scroll_content.update_idletasks()
+        self._update_scroll_region()
+        self.content_canvas.yview_moveto(0.0)
         self.typing_area.focus_set()
 
-    @staticmethod
-    def _build_footer(parent: ttk.Frame) -> None:
-        footer = ttk.Frame(parent, style="App.TFrame")
-        footer.pack(fill="x")
-        ttk.Label(
-            footer,
-            text="Typing Speed Tester  •  Version 0.1",
-            style="Footer.TLabel",
-        ).pack(anchor="center")
+    def _cancel_countdown(self) -> None:
+        if self._countdown_after_id is not None:
+            self.root.after_cancel(self._countdown_after_id)
+            self._countdown_after_id = None
+
+    def _on_close(self) -> None:
+        self._closed = True
+        self._cancel_countdown()
+        self.root.destroy()
