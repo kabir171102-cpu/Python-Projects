@@ -11,6 +11,10 @@ from typing_master.engine import (
     TypingSession,
     calculate_metrics,
 )
+from typing_master.engine.comparison import (
+    LiveAlignmentResult,
+    LiveTextAlignment,
+)
 from typing_master.passage_library import (
     PASSAGES,
     PASSAGE_CATEGORIES,
@@ -21,6 +25,9 @@ from .styles import (
     BUTTON_GAP,
     COLOR_BACKGROUND,
     COLOR_BORDER,
+    COLOR_CORRECT,
+    COLOR_CURRENT_CHARACTER,
+    COLOR_INCORRECT,
     COLOR_MUTED,
     COLOR_SURFACE,
     COLOR_TEXT,
@@ -92,6 +99,14 @@ class TypingMasterApp:
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._build_window()
+        self._alignment_tracker = LiveTextAlignment(self.passage_text)
+        self._reference_cursor_position = 0
+        initial_alignment = self._alignment_tracker.update("")
+        self._last_alignment_snapshot: tuple[str, int] | None = ("", 0)
+        self._last_alignment_result: LiveAlignmentResult | None = (
+            initial_alignment
+        )
+        self._apply_live_alignment(initial_alignment)
         self.root.bind("<MouseWheel>", self._on_mousewheel, add="+")
         for widget in (
             self.passage_display,
@@ -100,6 +115,11 @@ class TypingMasterApp:
         ):
             widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
         self.typing_area.bind("<KeyPress>", self._on_typing_key, add="+")
+        self.typing_area.bind(
+            "<ButtonRelease-1>",
+            self._on_typing_caret_moved,
+            add="+",
+        )
         self._bind_typing_input_protection()
 
     @staticmethod
@@ -316,6 +336,19 @@ class TypingMasterApp:
         )
         self.passage_display.insert("1.0", self.passage_text)
         self.passage_display.configure(state="disabled")
+        self.passage_display.tag_configure(
+            "passage_correct",
+            foreground=COLOR_CORRECT,
+        )
+        self.passage_display.tag_configure(
+            "passage_incorrect",
+            foreground=COLOR_INCORRECT,
+            underline=True,
+        )
+        self.passage_display.tag_configure(
+            "passage_current",
+            background=COLOR_CURRENT_CHARACTER,
+        )
         self.passage_display.pack(fill="x")
 
         typing_section = ttk.Frame(
@@ -348,6 +381,15 @@ class TypingMasterApp:
             highlightcolor=COLOR_BORDER,
         )
         self.typing_area.pack(fill="both", expand=True)
+        self.typing_area.tag_configure(
+            "typing_correct",
+            foreground=COLOR_CORRECT,
+        )
+        self.typing_area.tag_configure(
+            "typing_incorrect",
+            foreground=COLOR_INCORRECT,
+            underline=True,
+        )
 
     def _build_results(self, parent: ttk.Frame) -> None:
         self.results_card = ttk.Frame(
@@ -471,10 +513,15 @@ class TypingMasterApp:
         if self.session.state is SessionState.RUNNING:
             self._schedule_passage_completion_check()
 
+    def _on_typing_caret_moved(self, _event: tk.Event) -> None:
+        if self.session.state is SessionState.RUNNING:
+            self._schedule_passage_completion_check()
+
     def _schedule_passage_completion_check(self) -> None:
         if self._closed or self._passage_completion_after_id is not None:
             return
-        self._passage_completion_after_id = self.root.after_idle(
+        self._passage_completion_after_id = self.root.after(
+            0,
             self._check_passage_completion
         )
 
@@ -490,12 +537,119 @@ class TypingMasterApp:
         if state is not SessionState.RUNNING:
             return
 
-        typed_character_count = len(
-            self.typing_area.get("1.0", "end-1c")
-        )
-        if typed_character_count >= len(self.passage_text):
+        typed_text = self.typing_area.get("1.0", "end-1c")
+        typed_prefix = self.typing_area.get("1.0", "insert")
+        snapshot = (typed_text, len(typed_prefix))
+        if snapshot != self._last_alignment_snapshot:
+            alignment = self._alignment_tracker.update(
+                typed_text,
+                len(typed_prefix),
+            )
+            self._last_alignment_snapshot = snapshot
+            self._last_alignment_result = alignment
+            self._reference_cursor_position = alignment.reference_cursor
+            self._apply_live_alignment(alignment)
+        else:
+            alignment = self._last_alignment_result
+            if alignment is None:
+                raise RuntimeError("Cached alignment result is missing")
+
+        if (
+            alignment.reference_cursor == len(self.passage_text)
+            and not alignment.ambiguous
+        ):
             self.session.finish()
             self._complete_test()
+
+    def _apply_live_alignment(
+        self,
+        alignment: LiveAlignmentResult,
+    ) -> None:
+        self._update_character_tag(
+            self.passage_display,
+            "passage_correct",
+            alignment.correct_reference_indices,
+        )
+        self._update_character_tag(
+            self.passage_display,
+            "passage_incorrect",
+            alignment.incorrect_reference_indices,
+        )
+        self._update_character_tag(
+            self.typing_area,
+            "typing_correct",
+            alignment.correct_typed_indices,
+        )
+        self._update_character_tag(
+            self.typing_area,
+            "typing_incorrect",
+            alignment.incorrect_typed_indices,
+        )
+        current_indices = (
+            (alignment.reference_cursor,)
+            if alignment.reference_cursor < len(self.passage_text)
+            else ()
+        )
+        self._update_character_tag(
+            self.passage_display,
+            "passage_current",
+            current_indices,
+        )
+        if alignment.reference_cursor < len(self.passage_text):
+            current_index = (
+                f"1.0 + {alignment.reference_cursor} chars"
+            )
+            self.passage_display.see(current_index)
+
+    def _update_character_tag(
+        self,
+        widget: tk.Text,
+        tag: str,
+        character_indices: tuple[int, ...],
+    ) -> None:
+        expected_ranges = tuple(
+            (
+                widget.index(f"1.0 + {start} chars"),
+                widget.index(f"1.0 + {end} chars"),
+            )
+            for start, end in self._character_tag_ranges(
+                tuple(sorted(set(character_indices)))
+            )
+        )
+        existing_ranges = widget.tag_ranges(tag)
+        existing_pairs = tuple(
+            (
+                str(existing_ranges[index]),
+                str(existing_ranges[index + 1]),
+            )
+            for index in range(0, len(existing_ranges), 2)
+        )
+        if expected_ranges == existing_pairs:
+            return
+
+        for start, end in existing_pairs:
+            widget.tag_remove(tag, start, end)
+        for start, end in expected_ranges:
+            widget.tag_add(tag, start, end)
+
+    @staticmethod
+    def _character_tag_ranges(
+        character_indices: tuple[int, ...],
+    ) -> tuple[tuple[int, int], ...]:
+        if not character_indices:
+            return ()
+
+        ranges = []
+        ordered_indices = sorted(character_indices)
+        range_start = ordered_indices[0]
+        previous_index = range_start
+        for index in ordered_indices[1:]:
+            if index != previous_index + 1:
+                ranges.append((range_start, previous_index + 1))
+                range_start = index
+            previous_index = index
+        ranges.append((range_start, previous_index + 1))
+        return tuple(ranges)
 
     def _bind_typing_input_protection(self) -> None:
         blocked_sequences = (
@@ -660,6 +814,10 @@ class TypingMasterApp:
     def restart_test(self) -> None:
         self._cancel_passage_completion_check()
         self._cancel_countdown()
+        self._alignment_tracker = LiveTextAlignment(self.passage_text)
+        self._reference_cursor_position = 0
+        self._last_alignment_snapshot = None
+        self._last_alignment_result = None
         duration_seconds = int(self.duration.get())
         self.session = TypingSession(duration_seconds)
         self.final_metrics = None
@@ -678,6 +836,10 @@ class TypingMasterApp:
         self._update_scroll_region()
         self.content_canvas.yview_moveto(0.0)
         self.typing_area.focus_set()
+        initial_alignment = self._alignment_tracker.update("")
+        self._last_alignment_snapshot = ("", 0)
+        self._last_alignment_result = initial_alignment
+        self._apply_live_alignment(initial_alignment)
 
     def _cancel_countdown(self) -> None:
         if self._countdown_after_id is not None:

@@ -7,12 +7,18 @@ from typing_master.engine import (
     TypingSession,
     calculate_metrics,
 )
+from typing_master.engine.comparison import LiveTextAlignment
 from typing_master.passage_library import (
     PASSAGE_CATEGORIES,
     get_passages_by_category,
 )
 from typing_master.passages import PRACTICE_PASSAGE
 from typing_master.ui.main_window import TypingMasterApp
+from typing_master.ui.styles import (
+    COLOR_CORRECT,
+    COLOR_CURRENT_CHARACTER,
+    COLOR_INCORRECT,
+)
 
 
 class ControlledClock:
@@ -88,6 +94,10 @@ class TypingMasterAppTests(unittest.TestCase):
 
     def _set_test_passage(self, text: str) -> None:
         self.app.passage_text = text
+        self.app._alignment_tracker = LiveTextAlignment(text)
+        self.app._reference_cursor_position = 0
+        self.app._last_alignment_snapshot = None
+        self.app._last_alignment_result = None
         self.app.passage_display.configure(state="normal")
         self.app.passage_display.delete("1.0", "end")
         self.app.passage_display.insert("1.0", text)
@@ -114,6 +124,220 @@ class TypingMasterAppTests(unittest.TestCase):
                     self.app.session.duration_seconds,
                     seconds,
                 )
+
+    def test_single_later_character_does_not_jump_from_passage_start(self) -> None:
+        reference = self.app.passage_text
+        self.assertTrue(reference.startswith("Careful"))
+
+        self.app.typing_area.focus_force()
+        self.root.update()
+        self._type_key("R")
+
+        self.assertEqual(self.app._reference_cursor_position, 1)
+        self.assertLess(
+            self.app._reference_cursor_position,
+            reference.index("R"),
+        )
+        self.assertEqual(
+            tuple(
+                str(index)
+                for index in self.app.passage_display.tag_ranges(
+                    "passage_current"
+                )
+            ),
+            ("1.1", "1.2"),
+        )
+        self.assertFalse(hasattr(self.app, "reference_cursor_marker"))
+        self.assertFalse(hasattr(self.app, "_cursor_blink_after_id"))
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+
+    def test_read_at_passage_start_does_not_match_a_later_occurrence(self) -> None:
+        reference = self.app.passage_text
+        self.app.typing_area.focus_force()
+        self.root.update()
+
+        for key in ("R", "e", "a", "d"):
+            self._type_key(key)
+
+        self.assertEqual(
+            self.app.typing_area.get("1.0", "end-1c"),
+            "Read",
+        )
+        self.assertLessEqual(self.app._reference_cursor_position, len("Read"))
+        self.assertLess(
+            self.app._reference_cursor_position,
+            reference.index("Read"),
+        )
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+        self.assertIsNone(self.app.final_metrics)
+
+    def test_rapid_wrong_and_correct_input_does_not_move_highlight_backward(
+        self,
+    ) -> None:
+        self._set_test_passage("abcdef")
+        self._select_short_session()
+
+        positions = []
+        for key in ("b", "x", "a"):
+            self._type_key(key)
+            positions.append(self.app._reference_cursor_position)
+
+        self.assertEqual(positions, [1, 2, 2])
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+        self.assertIsNone(self.app.final_metrics)
+
+    def test_pending_alignment_updates_coalesce_to_latest_widget_state(
+        self,
+    ) -> None:
+        self._set_test_passage("abcdef")
+        self._select_short_session()
+
+        with patch.object(
+            self.app,
+            "_check_passage_completion",
+            wraps=self.app._check_passage_completion,
+        ) as check_alignment:
+            pending_callback = None
+            for index, key in enumerate(("a", "b", "c")):
+                self.app.typing_area.event_generate(
+                    "<KeyPress>",
+                    keysym=key,
+                )
+                if index == 0:
+                    pending_callback = (
+                        self.app._passage_completion_after_id
+                    )
+                else:
+                    self.assertEqual(
+                        self.app._passage_completion_after_id,
+                        pending_callback,
+                    )
+
+            self.assertIsNotNone(pending_callback)
+            self.assertEqual(
+                self.app.typing_area.get("1.0", "end-1c"),
+                "abc",
+            )
+            self.root.update()
+
+            self.assertEqual(check_alignment.call_count, 1)
+
+        self.assertEqual(self.app._reference_cursor_position, 3)
+        self.assertEqual(self.app.typing_area.get("1.0", "insert"), "abc")
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+
+    def test_zero_delay_updates_keep_up_with_repeats_on_long_passage(
+        self,
+    ) -> None:
+        repeated_keys = 100
+        self._set_test_passage("z" * 754)
+        self._select_short_session()
+        key_count = 0
+
+        def pump_key_events() -> None:
+            nonlocal key_count
+            if key_count < repeated_keys:
+                self.app.typing_area.event_generate(
+                    "<KeyPress>",
+                    keysym="x",
+                )
+                key_count += 1
+                self.root.after(0, pump_key_events)
+            else:
+                self.root.after(10, self.root.quit)
+
+        with patch.object(
+            self.app,
+            "_check_passage_completion",
+            wraps=self.app._check_passage_completion,
+        ) as check_alignment:
+            self.root.after(0, pump_key_events)
+            self.root.mainloop()
+
+        self.assertEqual(key_count, repeated_keys)
+        self.assertEqual(
+            self.app.typing_area.get("1.0", "end-1c"),
+            "x" * repeated_keys,
+        )
+        self.assertGreater(check_alignment.call_count, 1)
+        self.assertLessEqual(check_alignment.call_count, repeated_keys)
+        self.assertEqual(self.app._reference_cursor_position, repeated_keys)
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+        self.assertIsNone(self.app.final_metrics)
+
+    def test_unchanged_alignment_does_not_redraw_character_tags(self) -> None:
+        self._set_test_passage("abc")
+        self._select_short_session()
+        self.app.typing_area.insert("1.0", "a")
+        self.app.typing_area.mark_set("insert", "end-1c")
+        self.app._start_session()
+        self.app._check_passage_completion()
+
+        with (
+            patch.object(
+                self.app.passage_display,
+                "tag_add",
+                wraps=self.app.passage_display.tag_add,
+            ) as passage_add,
+            patch.object(
+                self.app.passage_display,
+                "tag_remove",
+                wraps=self.app.passage_display.tag_remove,
+            ) as passage_remove,
+            patch.object(
+                self.app.typing_area,
+                "tag_add",
+                wraps=self.app.typing_area.tag_add,
+            ) as typing_add,
+            patch.object(
+                self.app.typing_area,
+                "tag_remove",
+                wraps=self.app.typing_area.tag_remove,
+            ) as typing_remove,
+        ):
+            self.app._check_passage_completion()
+
+        self.assertEqual(passage_add.call_count, 0)
+        self.assertEqual(passage_remove.call_count, 0)
+        self.assertEqual(typing_add.call_count, 0)
+        self.assertEqual(typing_remove.call_count, 0)
+
+    def test_inserting_before_existing_text_updates_shifted_character_tags(
+        self,
+    ) -> None:
+        self._set_test_passage("abc")
+        self._select_short_session()
+        self.app.typing_area.insert("1.0", "ab")
+        self.app.typing_area.mark_set("insert", "end-1c")
+        self.app._start_session()
+        self.app._check_passage_completion()
+
+        self.app.typing_area.mark_set("insert", "1.0")
+        self.app.typing_area.insert("insert", "X")
+        self.app._check_passage_completion()
+
+        self.assertEqual(
+            self.app.typing_area.get("1.0", "end-1c"),
+            "Xab",
+        )
+        self.assertEqual(
+            tuple(
+                str(index)
+                for index in self.app.typing_area.tag_ranges(
+                    "typing_correct"
+                )
+            ),
+            ("1.1", "1.3"),
+        )
+        self.assertEqual(
+            tuple(
+                str(index)
+                for index in self.app.typing_area.tag_ranges(
+                    "typing_incorrect"
+                )
+            ),
+            ("1.0", "1.1"),
+        )
 
     def test_duration_is_locked_while_running_and_restart_uses_selection(self) -> None:
         self.app.duration.set("240")
@@ -303,7 +527,7 @@ class TypingMasterAppTests(unittest.TestCase):
         self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "dd")
 
         self.app.typing_area.event_generate("<KeyPress>", keysym="d")
-        self.root.update_idletasks()
+        self.root.update()
 
         self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "ddd")
         self.assertIs(self.app.session.state, SessionState.COMPLETED)
@@ -325,6 +549,130 @@ class TypingMasterAppTests(unittest.TestCase):
         self.assertEqual(
             self.app.final_metrics,
             calculate_metrics("dog", "dig", self.app.session.elapsed_seconds),
+        )
+
+    def test_skipped_words_realign_to_later_text_and_complete(self) -> None:
+        reference = "start the middle end continues across the next fields"
+        typed = "start end continues across the next fields"
+        self._set_test_passage(reference)
+        self._select_short_session()
+        self.app.typing_area.insert("1.0", typed)
+        self.app.typing_area.mark_set("insert", "end-1c")
+        self.app._start_session()
+
+        self.app._check_passage_completion()
+
+        self.assertIs(self.app.session.state, SessionState.COMPLETED)
+        self.assertEqual(self.app._reference_cursor_position, len(reference))
+        self.assertEqual(
+            self.app.final_metrics,
+            calculate_metrics(
+                reference,
+                typed,
+                self.app.session.elapsed_seconds,
+            ),
+        )
+
+    def test_equal_input_and_passage_lengths_do_not_force_completion(self) -> None:
+        self._set_test_passage("abca")
+        self._select_short_session()
+        self.app.typing_area.insert("1.0", "aabc")
+        self.app.typing_area.mark_set("insert", "end-1c")
+        self.app._start_session()
+
+        self.app._check_passage_completion()
+
+        self.assertEqual(len("aabc"), len("abca"))
+        self.assertEqual(self.app._reference_cursor_position, 3)
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+        self.assertIsNone(self.app.final_metrics)
+
+    def test_ambiguous_repeated_text_does_not_finish_early(self) -> None:
+        self._set_test_passage("ababaX")
+        self._select_short_session()
+        self.app.typing_area.insert("1.0", "aba")
+        self.app.typing_area.mark_set("insert", "end-1c")
+        self.app._start_session()
+
+        self.app._check_passage_completion()
+
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+        self.assertLess(self.app._reference_cursor_position, len("ababaX"))
+        self.assertIsNone(self.app.final_metrics)
+
+    def test_live_highlighting_marks_skipped_reference_characters(self) -> None:
+        self._set_test_passage("abcd")
+        self._select_short_session()
+        self.app.typing_area.insert("1.0", "acd")
+        self.app.typing_area.mark_set("insert", "end-1c")
+        self.app._start_session()
+        self.app._check_passage_completion()
+
+        ranges = self.app.passage_display.tag_ranges("passage_incorrect")
+        self.assertEqual(len(ranges), 2)
+        self.assertEqual(
+            tuple(str(index) for index in ranges),
+            ("1.1", "1.2"),
+        )
+        self.assertIs(self.app.session.state, SessionState.COMPLETED)
+
+    def test_correct_incorrect_and_current_character_styles_are_distinct(
+        self,
+    ) -> None:
+        self._set_test_passage("cat")
+        self._select_short_session()
+        self.app.typing_area.insert("1.0", "cX")
+        self.app.typing_area.mark_set("insert", "end-1c")
+        self.app._start_session()
+        self.app._check_passage_completion()
+
+        self.assertEqual(
+            tuple(
+                str(index)
+                for index in self.app.passage_display.tag_ranges(
+                    "passage_correct"
+                )
+            ),
+            ("1.0", "1.1"),
+        )
+        self.assertEqual(
+            tuple(
+                str(index)
+                for index in self.app.passage_display.tag_ranges(
+                    "passage_incorrect"
+                )
+            ),
+            ("1.1", "1.2"),
+        )
+        self.assertEqual(
+            tuple(
+                str(index)
+                for index in self.app.passage_display.tag_ranges(
+                    "passage_current"
+                )
+            ),
+            ("1.2", "1.3"),
+        )
+        self.assertEqual(
+            self.app.passage_display.tag_cget(
+                "passage_correct",
+                "foreground",
+            ),
+            COLOR_CORRECT,
+        )
+        self.assertEqual(
+            self.app.passage_display.tag_cget(
+                "passage_incorrect",
+                "foreground",
+            ),
+            COLOR_INCORRECT,
+        )
+        self.assertEqual(
+            self.app.passage_display.tag_cget(
+                "passage_current",
+                "background",
+            ),
+            COLOR_CURRENT_CHARACTER,
         )
 
     def test_empty_passage_completes_safely_after_first_typed_character(self) -> None:
@@ -360,6 +708,16 @@ class TypingMasterAppTests(unittest.TestCase):
             self._type_key(key)
 
         self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "a")
+        self.assertEqual(self.app._reference_cursor_position, 1)
+        self.assertEqual(
+            tuple(
+                str(index)
+                for index in self.app.passage_display.tag_ranges(
+                    "passage_current"
+                )
+            ),
+            ("1.1", "1.2"),
+        )
         self.assertIs(self.app.session.state, SessionState.RUNNING)
         self.assertIsNone(self.app.final_metrics)
 
