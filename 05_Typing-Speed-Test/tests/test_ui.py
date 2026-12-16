@@ -83,6 +83,127 @@ class TypingMasterAppTests(unittest.TestCase):
         self.root.clipboard_append(text)
         self.root.update()
 
+    def _set_test_passage(self, text: str) -> None:
+        self.app.passage_text = text
+        self.app.passage_display.configure(state="normal")
+        self.app.passage_display.delete("1.0", "end")
+        self.app.passage_display.insert("1.0", text)
+        self.app.passage_display.configure(state="disabled")
+
+    def test_correct_full_passage_finishes_and_renders_results_once(self) -> None:
+        self._set_test_passage("abc")
+        clock = self._select_short_session()
+
+        with patch.object(
+            self.app,
+            "_display_final_metrics",
+            wraps=self.app._display_final_metrics,
+        ) as display_results:
+            self._type_key("a")
+            self._type_key("b")
+            clock.advance(0.4)
+            self._type_key("c")
+
+            expected = calculate_metrics("abc", "abc", 0.4)
+            self.assertIs(self.app.session.state, SessionState.COMPLETED)
+            self.assertEqual(self.app.final_metrics, expected)
+            self.assertEqual(self.app.typing_area.cget("state"), "disabled")
+            self.assertTrue(self.app.results_card.winfo_ismapped())
+            self.assertIsNone(self.app._countdown_after_id)
+            self.assertEqual(display_results.call_count, 1)
+
+            self.app._complete_test()
+            self.assertEqual(display_results.call_count, 1)
+
+        self._type_key("d")
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "abc")
+        self.app.restart_button.invoke()
+        self.root.update()
+        self.assertIs(self.app.session.state, SessionState.IDLE)
+        self.assertEqual(self.app.typing_area.cget("state"), "normal")
+        self._type_key("a")
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "a")
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+
+    def test_repeated_keypresses_complete_without_keyrelease(self) -> None:
+        self._set_test_passage("ddd")
+        self._select_short_session()
+
+        self.app.typing_area.event_generate("<KeyPress>", keysym="d")
+        first_callback = self.app._passage_completion_after_id
+        self.assertIsNotNone(first_callback)
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "d")
+
+        self.app.typing_area.event_generate("<KeyPress>", keysym="d")
+        self.assertEqual(self.app._passage_completion_after_id, first_callback)
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "dd")
+
+        self.app.typing_area.event_generate("<KeyPress>", keysym="d")
+        self.root.update_idletasks()
+
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "ddd")
+        self.assertIs(self.app.session.state, SessionState.COMPLETED)
+        self.assertTrue(self.app.results_card.winfo_ismapped())
+        self.assertIsNone(self.app._passage_completion_after_id)
+        self.assertIsNone(self.app._countdown_after_id)
+
+    def test_full_length_passage_with_mistakes_finishes(self) -> None:
+        self._set_test_passage("dog")
+        self._select_short_session()
+
+        for key in ("d", "i", "g"):
+            self._type_key(key)
+
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "dig")
+        self.assertIs(self.app.session.state, SessionState.COMPLETED)
+        self.assertIsNotNone(self.app.final_metrics)
+        self.assertEqual(self.app.final_metrics.total_errors, 1)
+        self.assertEqual(
+            self.app.final_metrics,
+            calculate_metrics("dog", "dig", self.app.session.elapsed_seconds),
+        )
+
+    def test_empty_passage_completes_safely_after_first_typed_character(self) -> None:
+        self._set_test_passage("")
+        self._select_short_session()
+
+        self._type_key("x")
+
+        self.assertIs(self.app.session.state, SessionState.COMPLETED)
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "x")
+        self.assertEqual(self.app.final_metrics.total_errors, 1)
+        self.assertEqual(self.app.typing_area.cget("state"), "disabled")
+        self.assertIsNone(self.app._countdown_after_id)
+
+    def test_partial_passage_does_not_finish(self) -> None:
+        self._set_test_passage("abc")
+        self._select_short_session()
+
+        self._type_key("a")
+        self._type_key("b")
+
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+        self.assertIsNone(self.app.final_metrics)
+        self.assertFalse(self.app.results_card.winfo_ismapped())
+        self.assertIsNotNone(self.app._countdown_after_id)
+        self.assertEqual(self.app.typing_area.cget("state"), "normal")
+
+    def test_deleting_characters_before_completion_keeps_session_running(self) -> None:
+        self._set_test_passage("abc")
+        self._select_short_session()
+
+        for key in ("a", "b", "BackSpace"):
+            self._type_key(key)
+
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "a")
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+        self.assertIsNone(self.app.final_metrics)
+
+        self._type_key("b")
+        self._type_key("c")
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "abc")
+        self.assertIs(self.app.session.state, SessionState.COMPLETED)
+
     def test_keyboard_paste_shortcuts_and_virtual_events_are_blocked(self) -> None:
         self.app.typing_area.focus_force()
         self.root.update()

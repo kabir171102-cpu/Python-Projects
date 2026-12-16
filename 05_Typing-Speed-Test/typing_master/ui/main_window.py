@@ -78,6 +78,7 @@ class TypingMasterApp:
             value="",
         )
         self._countdown_after_id: str | None = None
+        self._passage_completion_after_id: str | None = None
         self._closed = False
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -412,13 +413,47 @@ class TypingMasterApp:
             self.time_display.set(self._format_time(duration_seconds))
 
     def _on_typing_key(self, event: tk.Event) -> None:
-        if self._closed or self.session.state is not SessionState.IDLE:
+        if self._closed:
             return
 
-        character = getattr(event, "char", "")
-        is_enter = event.keysym in ("Return", "KP_Enter")
-        if is_enter or (character and character.isprintable()):
-            self._start_session()
+        state = self.session.state
+        if state is SessionState.COMPLETED:
+            self._complete_test()
+            return
+        if state is SessionState.IDLE:
+            character = getattr(event, "char", "")
+            is_enter = event.keysym in ("Return", "KP_Enter")
+            if is_enter or (character and character.isprintable()):
+                self._start_session()
+
+        if self.session.state is SessionState.RUNNING:
+            self._schedule_passage_completion_check()
+
+    def _schedule_passage_completion_check(self) -> None:
+        if self._closed or self._passage_completion_after_id is not None:
+            return
+        self._passage_completion_after_id = self.root.after_idle(
+            self._check_passage_completion
+        )
+
+    def _check_passage_completion(self) -> None:
+        self._passage_completion_after_id = None
+        if self._closed:
+            return
+
+        state = self.session.state
+        if state is SessionState.COMPLETED:
+            self._complete_test()
+            return
+        if state is not SessionState.RUNNING:
+            return
+
+        typed_character_count = len(
+            self.typing_area.get("1.0", "end-1c")
+        )
+        if typed_character_count >= len(self.passage_text):
+            self.session.finish()
+            self._complete_test()
 
     def _bind_typing_input_protection(self) -> None:
         blocked_sequences = (
@@ -487,6 +522,7 @@ class TypingMasterApp:
         ):
             return
 
+        self._cancel_passage_completion_check()
         self._cancel_countdown()
         self.state_display.set("Completed")
         self.time_display.set("00:00")
@@ -574,6 +610,7 @@ class TypingMasterApp:
             button.configure(state=state)
 
     def restart_test(self) -> None:
+        self._cancel_passage_completion_check()
         self._cancel_countdown()
         duration_seconds = int(self.duration.get())
         self.session = TypingSession(duration_seconds)
@@ -598,7 +635,13 @@ class TypingMasterApp:
             self.root.after_cancel(self._countdown_after_id)
             self._countdown_after_id = None
 
+    def _cancel_passage_completion_check(self) -> None:
+        if self._passage_completion_after_id is not None:
+            self.root.after_cancel(self._passage_completion_after_id)
+            self._passage_completion_after_id = None
+
     def _on_close(self) -> None:
         self._closed = True
+        self._cancel_passage_completion_check()
         self._cancel_countdown()
         self.root.destroy()
