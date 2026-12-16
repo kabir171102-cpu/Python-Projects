@@ -11,7 +11,11 @@ from typing_master.engine import (
     TypingSession,
     calculate_metrics,
 )
-from typing_master.passage_library import PASSAGES
+from typing_master.passage_library import (
+    PASSAGES,
+    PASSAGE_CATEGORIES,
+    get_passages_by_category,
+)
 
 from .styles import (
     BUTTON_GAP,
@@ -45,10 +49,15 @@ class TypingMasterApp:
 
         configure_styles(self.root)
         self.passages = PASSAGES
+        self.category = tk.StringVar(
+            master=self.root,
+            value=self.passages[0].category,
+        )
+        self.filtered_passages = get_passages_by_category(self.category.get())
         self.current_passage_index = 0
         self.passage_title_display = tk.StringVar(
             master=self.root,
-            value=self.passages[0].title,
+            value=self.filtered_passages[0].title,
         )
         self.passage_position_display = tk.StringVar(
             master=self.root,
@@ -100,7 +109,7 @@ class TypingMasterApp:
         return f"{minutes:02d}:{seconds:02d}"
 
     def _format_passage_position(self, index: int) -> str:
-        return f"{index + 1:02d} / {len(self.passages):02d}"
+        return f"{index + 1:02d} / {len(self.filtered_passages):02d}"
 
     def _build_window(self) -> None:
         self._build_toolbar()
@@ -267,7 +276,28 @@ class TypingMasterApp:
             self.random_passage_button,
         )
 
-        self.passage_text = self.passages[self.current_passage_index].text
+        category = ttk.Frame(passage_header, style="Card.TFrame")
+        category.pack(side="right", padx=(0, CONTROL_GAP))
+        ttk.Label(category, text="Category", style="Body.TLabel").pack(
+            side="left",
+            padx=(0, SMALL_GAP),
+        )
+        self.category_box = ttk.Combobox(
+            category,
+            textvariable=self.category,
+            values=PASSAGE_CATEGORIES,
+            state="readonly",
+            width=11,
+        )
+        self.category_box.pack(side="left")
+        self.category_box.bind(
+            "<<ComboboxSelected>>",
+            self._on_category_selected,
+        )
+
+        self.passage_text = self.filtered_passages[
+            self.current_passage_index
+        ].text
         self.passage_display = tk.Text(
             passage_section,
             height=5,
@@ -412,6 +442,18 @@ class TypingMasterApp:
             self.session = TypingSession(duration_seconds)
             self.time_display.set(self._format_time(duration_seconds))
 
+    def _on_category_selected(self, _event: tk.Event) -> None:
+        if self.session.state is SessionState.RUNNING:
+            return
+
+        category = self.category.get()
+        filtered_passages = get_passages_by_category(category)
+        if not filtered_passages:
+            return
+
+        self.filtered_passages = filtered_passages
+        self._select_passage(0)
+
     def _on_typing_key(self, event: tk.Event) -> None:
         if self._closed:
             return
@@ -488,6 +530,7 @@ class TypingMasterApp:
         self.session.start()
         self.state_display.set("Running")
         self.duration_box.configure(state="disabled")
+        self.category_box.configure(state="disabled")
         self._set_passage_navigation_enabled(False)
         self.time_display.set(
             self._format_time(self.session.remaining_seconds)
@@ -527,6 +570,7 @@ class TypingMasterApp:
         self.state_display.set("Completed")
         self.time_display.set("00:00")
         self.duration_box.configure(state="readonly")
+        self.category_box.configure(state="readonly")
         self._set_passage_navigation_enabled(True)
         self.typing_area.configure(state="disabled")
 
@@ -567,13 +611,13 @@ class TypingMasterApp:
     def _select_previous_passage(self) -> None:
         if self.session.state is SessionState.RUNNING:
             return
-        index = (self.current_passage_index - 1) % len(self.passages)
+        index = (self.current_passage_index - 1) % len(self.filtered_passages)
         self._select_passage(index)
 
     def _select_next_passage(self) -> None:
         if self.session.state is SessionState.RUNNING:
             return
-        index = (self.current_passage_index + 1) % len(self.passages)
+        index = (self.current_passage_index + 1) % len(self.filtered_passages)
         self._select_passage(index)
 
     def _select_random_passage(self) -> None:
@@ -581,18 +625,22 @@ class TypingMasterApp:
             return
         candidates = [
             index
-            for index in range(len(self.passages))
+            for index in range(len(self.filtered_passages))
             if index != self.current_passage_index
         ]
         if candidates:
             self._select_passage(random.choice(candidates))
 
     def _select_passage(self, index: int) -> None:
-        if self._closed or self.session.state is SessionState.RUNNING:
+        if (
+            self._closed
+            or self.session.state is SessionState.RUNNING
+            or not self.filtered_passages
+        ):
             return
 
-        self.current_passage_index = index % len(self.passages)
-        passage = self.passages[self.current_passage_index]
+        self.current_passage_index = index % len(self.filtered_passages)
+        passage = self.filtered_passages[self.current_passage_index]
         self.passage_text = passage.text
         self.passage_title_display.set(passage.title)
         self.passage_position_display.set(
@@ -618,6 +666,7 @@ class TypingMasterApp:
         self.state_display.set("Ready")
         self.time_display.set(self._format_time(duration_seconds))
         self.duration_box.configure(state="readonly")
+        self.category_box.configure(state="readonly")
         self._set_passage_navigation_enabled(True)
         self.typing_area.configure(state="normal")
         self.typing_area.delete("1.0", "end")

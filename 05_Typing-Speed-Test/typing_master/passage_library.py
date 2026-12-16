@@ -9,6 +9,10 @@ class PracticePassage:
 
     title: str
     text: str
+    category: str = "General"
+
+
+PASSAGE_CATEGORIES = ("General", "Technology", "Business", "Education")
 
 
 PASSAGES = (
@@ -28,6 +32,7 @@ PASSAGES = (
         "find books in unfamiliar languages. The building is quiet, yet "
         "never still: pages turn, ideas travel, and neighbors learn from "
         "one another.",
+        "Education",
     ),
     PracticePassage(
         "A Sensor Above the Fields",
@@ -35,6 +40,7 @@ PASSAGES = (
         "and rainfall. Its readings help a farmer decide when to irrigate, "
         "but the numbers are only part of the picture. Soil, plant health, "
         "and a forecast can all change the best choice for the day.",
+        "Technology",
     ),
     PracticePassage(
         "Preparing a Clear Proposal",
@@ -43,6 +49,7 @@ PASSAGES = (
         "estimates the resources required, and names the people responsible. "
         "When readers can follow the reasoning, they are better prepared "
         "to discuss costs, timing, and possible trade-offs.",
+        "Business",
     ),
     PracticePassage(
         "A Walk Along the Estuary",
@@ -74,6 +81,7 @@ PASSAGES = (
         "will follow up. A colleague who missed the discussion should still "
         "be able to understand what happens next. Clear notes save time "
         "without pretending that every detail matters equally.",
+        "Business",
     ),
     PracticePassage(
         "A Better Meeting",
@@ -82,6 +90,7 @@ PASSAGES = (
         "the live conversation can concentrate on obstacles and choices. "
         "Some topics still need a longer discussion, but fewer people now "
         "leave wondering why they were invited.",
+        "Business",
     ),
     PracticePassage(
         "Repair Before Replacing",
@@ -98,6 +107,7 @@ PASSAGES = (
         "has a clear purpose. Today might be devoted to rhythm; tomorrow, "
         "to a difficult chord. Gradually, separate movements join into "
         "music that once seemed impossible.",
+        "Education",
     ),
     PracticePassage(
         "The Market Stall",
@@ -106,6 +116,7 @@ PASSAGES = (
         "offers a sample before describing the different varieties. A "
         "friendly exchange can be as important as the sale: trust often "
         "begins with a useful answer.",
+        "Business",
     ),
     PracticePassage(
         "Code Review",
@@ -114,6 +125,7 @@ PASSAGES = (
         "out confusing names, and acknowledge choices that simplify the "
         "design. Specific questions are more helpful than vague criticism, "
         "because they give the author something concrete to consider.",
+        "Technology",
     ),
     PracticePassage(
         "The Night Sky",
@@ -130,6 +142,7 @@ PASSAGES = (
         "everyone time to adjust. People do not expect perfect plans; they "
         "value honest updates and dependable follow-through. Reliability is "
         "built through many small choices, not a single grand gesture.",
+        "Business",
     ),
     PracticePassage(
         "Planning a Shared Garden",
@@ -146,6 +159,7 @@ PASSAGES = (
         "or in a task list. Newsletters that no longer help can be removed. "
         "The goal is not an empty screen, but a reliable way to find "
         "important work.",
+        "Business",
     ),
     PracticePassage(
         "The Museum Guide",
@@ -154,6 +168,7 @@ PASSAGES = (
         "near its rim, and the group imagines the hands that shaped it. "
         "Objects become easier to remember when people have time to look "
         "closely and form their own questions.",
+        "Education",
     ),
     PracticePassage(
         "Testing the Bridge Model",
@@ -162,6 +177,7 @@ PASSAGES = (
         "one change at a time and wrote down each result. The model was "
         "small, yet the method reflected real engineering: observe, measure, "
         "revise, and test again.",
+        "Education",
     ),
     PracticePassage(
         "A Shop's First Month",
@@ -170,6 +186,7 @@ PASSAGES = (
         "the hours available and adjusted the schedule. A few numbers could "
         "not explain every decision, but they showed where demand was "
         "growing and when an extra appointment might be worthwhile.",
+        "Business",
     ),
     PracticePassage(
         "A Family Recipe",
@@ -186,6 +203,7 @@ PASSAGES = (
         "suggested a narrow lane that was unsuitable for a delivery van. "
         "The driver checked a printed notice and chose a wider road instead. "
         "Useful tools support judgment; they do not replace it.",
+        "Technology",
     ),
     PracticePassage(
         "Questions in the Classroom",
@@ -194,6 +212,7 @@ PASSAGES = (
         "knows, then identifies which evidence would help. Not every answer "
         "appears during the lesson. Still, learning to ask a precise "
         "question is valuable on its own.",
+        "Education",
     ),
     PracticePassage(
         "The Orchard in Spring",
@@ -210,6 +229,7 @@ PASSAGES = (
         "appear beside each face. When a delay makes people talk over one "
         "another, a short pause helps. Good remote communication depends "
         "on patience as much as on equipment.",
+        "Technology",
     ),
     PracticePassage(
         "Packing for a Field Trip",
@@ -218,6 +238,7 @@ PASSAGES = (
         "items stayed behind. Each student carried a different map section, "
         "so the group had to share information along the trail. Preparation "
         "made the outing safer without making it complicated.",
+        "Education",
     ),
     PracticePassage(
         "The Local Repair Café",
@@ -234,6 +255,7 @@ PASSAGES = (
         "schedule. After one test exposed a missing folder, they corrected "
         "the process before an emergency occurred. A quiet rehearsal can "
         "prevent a very stressful day.",
+        "Technology",
     ),
     PracticePassage(
         "Water in the City",
@@ -250,6 +272,7 @@ PASSAGES = (
         "story, confidence fades. The business mapped the whole journey "
         "and found that one unclear form caused most delays. Improving that "
         "small handoff made the experience feel much simpler.",
+        "Business",
     ),
     PracticePassage(
         "A Window Herb Garden",
@@ -267,6 +290,7 @@ PASSAGES = (
         "moves paragraphs into a useful order, and removes words that "
         "distract. Improvement is easier when drafting and editing are "
         "treated as different tasks.",
+        "Education",
     ),
     PracticePassage(
         "A Short Interview",
@@ -283,6 +307,7 @@ PASSAGES = (
         "working zone. Operators still inspect the boxes and handle unusual "
         "orders. Automation changes the sequence of tasks; it does not "
         "remove the need for skilled people to oversee the process.",
+        "Technology",
     ),
     PracticePassage(
         "Learning from Old Records",
@@ -291,6 +316,7 @@ PASSAGES = (
         "while meeting notes explain why the route moved. Historians compare "
         "several records instead of trusting a single account. Careful "
         "reading turns scattered documents into a more balanced story.",
+        "Education",
     ),
     PracticePassage(
         "Choosing a Fair Price",
@@ -299,6 +325,7 @@ PASSAGES = (
         "understand about the product. If an estimate changes, explaining "
         "the reason is better than surprising the buyer at checkout. "
         "Transparency helps a small business build relationships that last.",
+        "Business",
     ),
     PracticePassage(
         "Birds at the Station",
@@ -315,6 +342,7 @@ PASSAGES = (
         "a unit, and the date of collection. Staff also noted which readings "
         "were estimated. These details help other researchers reuse the "
         "figures without confusing an observation with a conclusion.",
+        "Technology",
     ),
     PracticePassage(
         "A Bicycle Tune-Up",
@@ -339,6 +367,7 @@ PASSAGES = (
         "shows where shared files live and explains which meetings are "
         "optional. The welcome is most effective when it continues beyond "
         "one morning, giving the newcomer room to settle into the work.",
+        "Business",
     ),
     PracticePassage(
         "The Shared Calendar",
@@ -348,6 +377,7 @@ PASSAGES = (
         "The team reviews the schedule each morning because plans can "
         "change overnight. A visible source of truth prevents avoidable "
         "confusion.",
+        "Business",
     ),
     PracticePassage(
         "A Walk Without Headphones",
@@ -364,6 +394,7 @@ PASSAGES = (
         "the samples in the same room and recorded their weight at set "
         "intervals. Her chart made the result easy to see, and a note about "
         "room temperature helped explain the limits of the test.",
+        "Education",
     ),
     PracticePassage(
         "Letters from the Coast",
@@ -380,6 +411,7 @@ PASSAGES = (
         "online, then return it clean for the next person. Safety lessons "
         "are offered before unfamiliar equipment is used. Sharing makes "
         "costly tools accessible while encouraging people to learn together.",
+        "Education",
     ),
     PracticePassage(
         "A Safer Password",
@@ -388,6 +420,7 @@ PASSAGES = (
         "create a different phrase for each account, so one exposed login "
         "does not unlock everything. Adding extra verification provides "
         "another barrier when a service supports it.",
+        "Technology",
     ),
     PracticePassage(
         "The First Snowfall",
@@ -415,4 +448,14 @@ PASSAGES = (
     ),
 )
 
-__all__ = ["PASSAGES", "PracticePassage"]
+def get_passages_by_category(category: str) -> tuple[PracticePassage, ...]:
+    """Return passages assigned to the requested category."""
+    return tuple(passage for passage in PASSAGES if passage.category == category)
+
+
+__all__ = [
+    "PASSAGES",
+    "PASSAGE_CATEGORIES",
+    "PracticePassage",
+    "get_passages_by_category",
+]

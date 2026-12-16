@@ -7,7 +7,10 @@ from typing_master.engine import (
     TypingSession,
     calculate_metrics,
 )
-from typing_master.passage_library import PASSAGES
+from typing_master.passage_library import (
+    PASSAGE_CATEGORIES,
+    get_passages_by_category,
+)
 from typing_master.passages import PRACTICE_PASSAGE
 from typing_master.ui.main_window import TypingMasterApp
 
@@ -146,6 +149,110 @@ class TypingMasterAppTests(unittest.TestCase):
         self.assertEqual(self.app.session.duration_seconds, 300)
         self.assertEqual(self.app.time_display.get(), "05:00")
         self.assertIs(self.app.session.state, SessionState.IDLE)
+
+    def test_category_switch_filters_and_clears_input(self) -> None:
+        self.app.typing_area.insert("1.0", "previous input")
+        self.app.category.set("Technology")
+        self.app.category_box.event_generate("<<ComboboxSelected>>")
+        self.root.update()
+
+        self.assertEqual(self.app.category_box.cget("values"), PASSAGE_CATEGORIES)
+        self.assertEqual(self.app.category.get(), "Technology")
+        self.assertEqual(
+            self.app.filtered_passages,
+            get_passages_by_category("Technology"),
+        )
+        self.assertEqual(self.app.current_passage_index, 0)
+        self.assertEqual(
+            self.app.passage_title_display.get(),
+            self.app.filtered_passages[0].title,
+        )
+        self.assertEqual(
+            self.app.passage_position_display.get(),
+            "01 / {:02d}".format(len(self.app.filtered_passages)),
+        )
+        self.assertEqual(
+            self.app.passage_display.get("1.0", "end-1c"),
+            self.app.filtered_passages[0].text,
+        )
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "")
+        self.assertIs(self.app.session.state, SessionState.IDLE)
+
+    def test_category_navigation_and_random_stay_within_filter(self) -> None:
+        self.app.category.set("Education")
+        self.app.category_box.event_generate("<<ComboboxSelected>>")
+        self.root.update()
+        category_passages = get_passages_by_category("Education")
+        self.assertEqual(self.app.filtered_passages, category_passages)
+
+        self.app.previous_passage_button.invoke()
+        self.root.update()
+        self.assertEqual(self.app.current_passage_index, len(category_passages) - 1)
+        self.assertEqual(
+            self.app.passage_title_display.get(),
+            category_passages[-1].title,
+        )
+        self.assertEqual(
+            self.app.passage_position_display.get(),
+            "{:02d} / {:02d}".format(
+                len(category_passages),
+                len(category_passages),
+            ),
+        )
+        self.app.next_passage_button.invoke()
+        self.root.update()
+        self.assertEqual(self.app.current_passage_index, 0)
+
+        with patch(
+            "typing_master.ui.main_window.random.choice",
+            side_effect=lambda candidates: candidates[-1],
+        ) as choose:
+            self.app.random_passage_button.invoke()
+
+        self.assertNotEqual(
+            self.app.current_passage_index,
+            0,
+        )
+        self.assertTrue(
+            all(
+                category_passages[index].category == "Education"
+                for index in choose.call_args.args[0]
+            )
+        )
+        self.assertEqual(
+            self.app.passage_title_display.get(),
+            category_passages[self.app.current_passage_index].title,
+        )
+
+    def test_category_selection_is_locked_and_restart_preserves_selection(self) -> None:
+        self.app.category.set("Business")
+        self.app.category_box.event_generate("<<ComboboxSelected>>")
+        self.root.update()
+        self.app.next_passage_button.invoke()
+        self.root.update()
+        selected_passage = self.app.filtered_passages[
+            self.app.current_passage_index
+        ]
+        self.app.typing_area.focus_force()
+        self.root.update()
+        self._type_key("B")
+
+        self.assertEqual(str(self.app.category_box.cget("state")), "disabled")
+        self.assertIs(self.app.session.state, SessionState.RUNNING)
+
+        self.app.restart_button.invoke()
+        self.root.update()
+        self.assertEqual(str(self.app.category_box.cget("state")), "readonly")
+        self.assertEqual(self.app.category.get(), "Business")
+        self.assertIs(
+            self.app.filtered_passages[self.app.current_passage_index],
+            selected_passage,
+        )
+        self.assertEqual(
+            self.app.passage_display.get("1.0", "end-1c"),
+            selected_passage.text,
+        )
+        self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "")
 
     def test_correct_full_passage_finishes_and_renders_results_once(self) -> None:
         self._set_test_passage("abc")
@@ -342,24 +449,34 @@ class TypingMasterAppTests(unittest.TestCase):
         self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "")
 
     def test_passage_navigation_wraps_and_resets_ready_input(self) -> None:
-        self.assertEqual(self.app.passage_position_display.get(), "01 / 50")
+        general_passages = get_passages_by_category("General")
+        self.assertEqual(
+            self.app.passage_position_display.get(),
+            "01 / {:02d}".format(len(general_passages)),
+        )
         self.assertEqual(
             self.app.passage_display.get("1.0", "end-1c"),
-            PASSAGES[0].text,
+            general_passages[0].text,
         )
 
         self.app.typing_area.insert("1.0", "temporary text")
         self.app.previous_passage_button.invoke()
         self.root.update()
-        self.assertEqual(self.app.current_passage_index, len(PASSAGES) - 1)
-        self.assertEqual(self.app.passage_position_display.get(), "50 / 50")
+        self.assertEqual(self.app.current_passage_index, len(general_passages) - 1)
+        self.assertEqual(
+            self.app.passage_position_display.get(),
+            "{:02d} / {:02d}".format(
+                len(general_passages),
+                len(general_passages),
+            ),
+        )
         self.assertEqual(
             self.app.passage_title_display.get(),
-            PASSAGES[-1].title,
+            general_passages[-1].title,
         )
         self.assertEqual(
             self.app.passage_display.get("1.0", "end-1c"),
-            PASSAGES[-1].text,
+            general_passages[-1].text,
         )
         self.assertEqual(self.app.passage_display.cget("state"), "disabled")
         self.assertEqual(self.app.typing_area.get("1.0", "end-1c"), "")
@@ -368,7 +485,10 @@ class TypingMasterAppTests(unittest.TestCase):
         self.app.next_passage_button.invoke()
         self.root.update()
         self.assertEqual(self.app.current_passage_index, 0)
-        self.assertEqual(self.app.passage_position_display.get(), "01 / 50")
+        self.assertEqual(
+            self.app.passage_position_display.get(),
+            "01 / {:02d}".format(len(general_passages)),
+        )
 
         self.app.next_passage_button.invoke()
         self.app.restart_button.invoke()
@@ -376,7 +496,7 @@ class TypingMasterAppTests(unittest.TestCase):
         self.assertEqual(self.app.current_passage_index, 1)
         self.assertEqual(
             self.app.passage_display.get("1.0", "end-1c"),
-            PASSAGES[1].text,
+            general_passages[1].text,
         )
 
     def test_random_passage_does_not_repeat_current(self) -> None:
@@ -393,7 +513,7 @@ class TypingMasterAppTests(unittest.TestCase):
         self.assertNotEqual(self.app.current_passage_index, current_index)
         self.assertEqual(
             self.app.passage_title_display.get(),
-            PASSAGES[self.app.current_passage_index].title,
+            self.app.filtered_passages[self.app.current_passage_index].title,
         )
 
     def test_passage_controls_are_disabled_while_running(self) -> None:
@@ -549,14 +669,17 @@ class TypingMasterAppTests(unittest.TestCase):
                 self.assertTrue(self.app.duration_box.winfo_viewable())
                 self.assertTrue(self.app.status_label.winfo_viewable())
                 self.assertTrue(self.app.restart_button.winfo_viewable())
-                for button in self.app.passage_navigation_buttons:
-                    self.assertTrue(button.winfo_viewable())
+                for widget in (
+                    *self.app.passage_navigation_buttons,
+                    self.app.category_box,
+                ):
+                    self.assertTrue(widget.winfo_viewable())
                     self.assertGreaterEqual(
-                        button.winfo_rootx(),
+                        widget.winfo_rootx(),
                         self.app.content_canvas.winfo_rootx(),
                     )
                     self.assertLessEqual(
-                        button.winfo_rootx() + button.winfo_width(),
+                        widget.winfo_rootx() + widget.winfo_width(),
                         self.app.content_canvas.winfo_rootx()
                         + self.app.content_canvas.winfo_width(),
                     )
