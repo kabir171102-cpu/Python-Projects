@@ -168,7 +168,7 @@ class TypingMasterApp:
         self.duration_box = ttk.Combobox(
             duration,
             textvariable=self.duration,
-            values=("15", "30", "60", "120"),
+            values=("15", "30", "60", "120", "180", "240", "300"),
             state="readonly",
             width=5,
         )

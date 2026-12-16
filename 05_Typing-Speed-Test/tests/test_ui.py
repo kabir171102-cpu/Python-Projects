@@ -90,6 +90,63 @@ class TypingMasterAppTests(unittest.TestCase):
         self.app.passage_display.insert("1.0", text)
         self.app.passage_display.configure(state="disabled")
 
+    def test_duration_options_default_and_session_initialization(self) -> None:
+        expected_durations = ("15", "30", "60", "120", "180", "240", "300")
+        self.assertEqual(self.app.duration_box.cget("values"), expected_durations)
+        self.assertEqual(self.app.duration.get(), "60")
+        self.assertEqual(self.app.time_display.get(), "01:00")
+        self.assertEqual(self.app.session.duration_seconds, 60)
+
+        for duration in expected_durations:
+            with self.subTest(duration=duration):
+                self.app.duration.set(duration)
+                self.app.duration_box.event_generate("<<ComboboxSelected>>")
+                self.root.update()
+                seconds = int(duration)
+                self.assertEqual(
+                    self.app.time_display.get(),
+                    "{:02d}:{:02d}".format(seconds // 60, seconds % 60),
+                )
+                self.assertEqual(
+                    self.app.session.duration_seconds,
+                    seconds,
+                )
+
+    def test_duration_is_locked_while_running_and_restart_uses_selection(self) -> None:
+        self.app.duration.set("240")
+        self.app.duration_box.event_generate("<<ComboboxSelected>>")
+        self.root.update()
+        self.app.typing_area.focus_force()
+        self.root.update()
+        self._type_key("A")
+
+        self.assertEqual(self.app.session.duration_seconds, 240)
+        self.assertEqual(str(self.app.duration_box.cget("state")), "disabled")
+
+        self.app.restart_button.invoke()
+        self.root.update()
+        self.assertEqual(str(self.app.duration_box.cget("state")), "readonly")
+        self.assertEqual(self.app.duration.get(), "240")
+        self.assertEqual(self.app.time_display.get(), "04:00")
+        self.assertEqual(self.app.session.duration_seconds, 240)
+        self.assertIs(self.app.session.state, SessionState.IDLE)
+
+    def test_selecting_duration_after_completion_applies_on_restart(self) -> None:
+        self._set_test_passage("a")
+        self.app.typing_area.focus_force()
+        self.root.update()
+        self._type_key("a")
+        self.assertIs(self.app.session.state, SessionState.COMPLETED)
+
+        self.app.duration.set("300")
+        self.app.duration_box.event_generate("<<ComboboxSelected>>")
+        self.app.restart_button.invoke()
+        self.root.update()
+
+        self.assertEqual(self.app.session.duration_seconds, 300)
+        self.assertEqual(self.app.time_display.get(), "05:00")
+        self.assertIs(self.app.session.state, SessionState.IDLE)
+
     def test_correct_full_passage_finishes_and_renders_results_once(self) -> None:
         self._set_test_passage("abc")
         clock = self._select_short_session()
