@@ -4,18 +4,22 @@ import os
 file_name = "passwords.txt"
 
 def save_password():
-    website = input("Enter the website: ")
-    password = input("Enter the password:")
+    website = input("Enter the website: ").strip().lower()
+    password = input("Enter the password: ")
     with open(file_name, "a") as f:
         f.write(f"{website} | {password}\n")
 
 def get_password():
-    website = input("Enter the website: ")
+    website = input("Enter the website: ").strip().lower()
+
     with open(file_name, "r") as f:
         for line in f:
-            if website in line:
-                print(line)
-                pyperclip.copy(line.split(" | ")[1].strip())  # Copy password to clipboard
+            saved_website, password = line.rstrip("\n").split(" | ", 1)
+
+            if website == saved_website:
+                print(line.strip())
+                pyperclip.copy(password.strip())
+                print("Password copied to clipboard!")
                 break
         else:
             print("\nWebsite not found.")
