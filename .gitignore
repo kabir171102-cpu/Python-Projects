@@ -7,3 +7,5 @@ __pycache__/
 .venv/
 venv/
 
+# Password Manager data
+passwords.txt
