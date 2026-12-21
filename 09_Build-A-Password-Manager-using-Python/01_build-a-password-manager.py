@@ -9,14 +9,30 @@ def save_password():
     website = input("Enter the website: ").strip().lower()
     password = input("Enter the password: ")
 
-    # Validate input
     if not website or not password.strip():
         print("Website and password cannot be empty.")
         return
 
-    # Save password in file
-    with open(file_name, "a") as f:
-        f.write(f"{website} | {password}\n")
+    # Read existing passwords
+    passwords = {}
+
+    if os.path.exists(file_name):
+        with open(file_name, "r", encoding="utf-8") as f:
+            for line in f:
+                saved_website, separator, saved_password = (
+                    line.rstrip("\n").partition(" | ")
+                )
+
+                if separator:
+                    passwords[saved_website] = saved_password
+
+    # Add or update password
+    passwords[website] = password
+
+    # Save updated data
+    with open(file_name, "w", encoding="utf-8") as f:
+        for saved_website, saved_password in passwords.items():
+            f.write(f"{saved_website} | {saved_password}\n")
 
     print("Password saved successfully.")
 
@@ -24,28 +40,26 @@ def save_password():
 def get_password():
     website = input("Enter the website: ").strip().lower()
 
-    # Validate website
     if not website:
         print("Website cannot be empty.")
         return
 
-    # Check whether file exists
     if not os.path.exists(file_name):
         print("No passwords saved yet.")
         return
 
-    # Read passwords from file
-    with open(file_name, "r") as f:
+    with open(file_name, "r", encoding="utf-8") as f:
         for line in f:
-            saved_website, password = line.rstrip("\n").split(" | ", 1)
+            saved_website, separator, password = (
+                line.rstrip("\n").partition(" | ")
+            )
 
-            if website == saved_website:
-                print(f"Website: {saved_website}")
+            if separator and website == saved_website:
                 pyperclip.copy(password)
                 print("Password copied to clipboard!")
-                break
-        else:
-            print("Website not found.")
+                return
+
+    print("Website not found.")
 
 
 def main():
