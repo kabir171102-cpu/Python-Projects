@@ -7,6 +7,22 @@ file_name = "passwords.txt"
 
 def save_password():
     website = input("Enter the website: ").strip().lower()
+
+    if not website:
+        print("Website cannot be empty.")
+        return
+
+    # Check if website already exists
+    if os.path.exists(file_name):
+        with open(file_name, "r", encoding="utf-8") as f:
+            for line in f:
+                saved_website, separator, saved_password = (
+                    line.rstrip("\n").partition(" | ")
+                )
+
+                if separator and website == saved_website:
+                    print("Website already exists!")
+                    return
     password = input("Enter the password: ")
 
     if not website or not password.strip():
@@ -62,6 +78,7 @@ def get_password():
                 print("Matched website:", repr(saved_website))
                 print(f"Password: {password}")
                 pyperclip.copy(password)
+                print()
                 print("Password copied to clipboard!")
                 return
 
