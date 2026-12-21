@@ -17,6 +17,7 @@ def save_password():
     passwords = {}
 
     if os.path.exists(file_name):
+        print("Reading file:", os.path.abspath(file_name))
         with open(file_name, "r", encoding="utf-8") as f:
             for line in f:
                 saved_website, separator, saved_password = (
@@ -27,6 +28,9 @@ def save_password():
                     passwords[saved_website] = saved_password
 
     # Add or update password
+    if website in passwords:
+        print("Website already exists!")
+        return
     passwords[website] = password
 
     # Save updated data
@@ -55,6 +59,8 @@ def get_password():
             )
 
             if separator and website == saved_website:
+                print("Matched website:", repr(saved_website))
+                print(f"Password: {password}")
                 pyperclip.copy(password)
                 print("Password copied to clipboard!")
                 return
